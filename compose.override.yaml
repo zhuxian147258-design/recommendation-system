@@ -1,0 +1,62 @@
+# 本机自包含运行：在原 compose 基础上加一个 MySQL 容器。
+# 原因：Windows 上已有 MySQL80 占用 3306，且容器无法经 host.docker.internal
+# 稳定访问只监听 127.0.0.1 的本机 MySQL，因此把库也放进 compose 网络。
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_bin
+      - --default-time-zone=+08:00
+      - --max-connections=300
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-yingke}
+      TZ: Asia/Shanghai
+    ports:
+      - 127.0.0.1:3307:3306
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_PASSWORD" --silent
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+  # 长驻服务在 docker 守护进程重启后自动回来（一次性任务不加，否则会反复重跑）
+  kafka:
+    restart: unless-stopped
+
+  jobmanager:
+    restart: unless-stopped
+
+  taskmanager:
+    restart: unless-stopped
+
+  app:
+    restart: unless-stopped
+    environment:
+      # 让控制台的"实时数据链路"能真实探测作业状态与 checkpoint；
+      # 作业 ID 由 scripts/stack.sh submit 自动写回 .env
+      FLINK_REST_URL: http://jobmanager:8081
+      FLINK_JOB_ID: ${FLINK_JOB_ID:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mysql-init:
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  flink-submit:
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql-data: null
